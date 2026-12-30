@@ -12,14 +12,14 @@
 |---|---|---|
 | `submission.yaml` | 완성 (entry `site-verify-harness`, `google-cloud/gemini-helium`) | `kit validate` 통과: `ok: site-verify-harness, google-cloud/gemini-helium (Gemini Helium); egress none` |
 | `serve.py` | 완성 — WebSocket 진입점, `taskbridge.run(harness.solve)` | 아래 테스트로 확인 |
-| `harness.py` | 완성 — 7단계 루프(Recon→Plan→Work→Gate→Critic→Fix×2→Final), 시간·토큰 예산, MCP 카탈로그 오프로드, 컨텍스트 압축 | 단위 7 + 프로토콜 E2E 2 = **9 tests passed** |
+| `harness.py` | 완성 — 7단계 루프(Recon→Plan→Work→Gate→Critic→Fix×2→Final), 시간·토큰 예산, MCP 카탈로그 오프로드, 컨텍스트 압축 | 단위 8(게이트 계약 커버리지 포함) + 프로토콜 E2E 2 = **10 tests passed** |
 | `taskbridge.py` | 대회 샘플 그대로 (Apache-2.0, 1,528줄) | — |
 | `LICENSE` | Apache-2.0 | 제출 요건 |
 | `.github/workflows/kit_check.yml` | 완성 — Docker 없는 로컬 환경 대신 GitHub Actions에서 `kit check` | YAML 파싱 확인 |
 | `writeup_draft.md` | 1차 초안 (영문, 1,233단어 / 2,000 한도, 자리표시자 73개) | `tools/wordcount.py` |
 | `figures/fig1_architecture.png/.svg` | 완성 (그림 1: 아키텍처) | `tools/make_architecture.py` |
 | `tools/make_figures.py` | 완성 — `runs/*/results.json`에서 그림 2(점수-비용)·그림 3(실패 분해) 생성 | `--self-test` 통과 |
-| `tests/` | 목 평가자(WebSocket)·목 모델(OpenAI 호환)·목 MCP 앱으로 실제 프로토콜 E2E | `pytest -q tests/` → 9 passed |
+| `tests/` | 목 평가자(WebSocket)·목 모델(OpenAI 호환)·목 MCP 앱으로 실제 프로토콜 E2E | `pytest -q tests/` → 10 passed |
 | `artifacts/` | **없음** — Docker + 모델 키로 `eval/run.py`를 돌려야 생성됨 (임의 생성 금지) | 미실행 |
 
 > ⚠️ **아직 없는 것**: `artifacts/` (dev 29과제 결과). 이 폴더는 반드시 `uv run python eval/run.py`가 만든 것이어야
@@ -55,7 +55,7 @@
 
 ## 2. 왜 이 하네스인가 (설계 요지)
 
-1. **결정론적 Artifact Gate (0토큰)** — 제출물 경로·존재·비어있지 않음·형식 파싱(docx/xlsx/json/csv/py/pdf/ifc)을 모델 호출 없이 과제 컨테이너 안에서 검사. "아무것도 없어서 0점"을 LLM 비용 없이 막는다.
+1. **결정론적 Artifact Gate (0토큰)** — 제출물 경로·존재·비어있지 않음·형식 파싱(docx/xlsx/json/csv/py/pdf/ifc)을 모델 호출 없이 과제 컨테이너 안에서 검사. 더해 플래너 계약의 `must_include` 항목이 산출물 텍스트에 실제로 들어있는지 **계약 커버리지**까지 검사한다(0건이면 `COVERAGE` 경고). "아무것도 없어서 0점"을 LLM 비용 없이 막는다.
 2. **플래너의 산출물 계약(contract)** — 읽기 전용 플래너가 지시문 + 파일을 읽고 `{path, format, must_include, checks, codes, risks, steps}` JSON을 만든다. 이후 모든 단계가 이 계약을 프롬프트에 넣어 하위 질문 누락을 막는다.
 3. **독립 Critic(새 컨텍스트)** — 워커의 대화를 물려받지 않고 파일을 다시 열어 **숫자를 코드로 재계산**하고, 알려진 실패 유형(도면 주기 오독, 코드 조항/판 오선택, 단위 오류, 조기 종료, 자리표시자, 표-서술 불일치)을 훑어 JSON gap 목록을 돌려준다. 워커가 gap만 고치는 루프 최대 2회.
 4. **MCP 카탈로그 오프로드** — 앱 도구 목록이 500KB를 넘을 수 있어 컨텍스트에 넣지 않고 `mcp_search`(키워드 점수 top-12, 인자 목록 포함) + `mcp_call`(JSON 인자) 두 도구만 노출.
@@ -71,7 +71,7 @@
 
 | 날짜(KST) | 할 일 | 담당 |
 |---|---|---|
-| **D-6 · 12/31(목) 오전** | ✅ 골격 완성·로컬 테스트 9건 통과·kit validate 통과 | AI팀(완료) |
+| **D-6 · 12/31(목) 오전** | ✅ 골격 완성·로컬 테스트 10건 통과·kit validate 통과 | AI팀(완료) |
 | **D-6 · 12/31** | ① Kaggle 가입·대회 Join·규칙 동의 ② GitHub 저장소 생성 + 이 폴더 push (비공개면 `ple-submission` 앱 설치) ③ Hugging Face 데이터셋 약관 동의 + read 토큰 발급 ④ 개인 모델 키(예: Gemini API) 준비 → Actions secrets 등록 | **대표님** (계정·인증) |
 | **D-6 · 12/31 저녁** | Actions `kit-check-local-model` 수동 실행(`local_model_api: gemini/<모델>`) → build/listen/smoke/mcp/cancel 통과 확인. 실패 로그로 하네스 수정 | AI팀(로컬) + CI |
 | **D-5 · 1/1** | `dev-set-personal-model`로 **비-MCP `checks` 5과제** 먼저 실행(`data-hall-mep-routing`, `wind-diaphragm-shear`, `roof-deck-design`, `seismic-diaphragm-shear`, `mv-conveyance-study` 등) → 실제 평가자 적합성 확인, 게이트/크리틱 동작 점검 | CI + AI팀 |

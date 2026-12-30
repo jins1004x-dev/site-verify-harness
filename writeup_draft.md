@@ -31,8 +31,9 @@ runs seven phases inside the 6-hour, 100M-token envelope:
    early → re-open and verify.
 4. **Artifact gate** (deterministic, zero tokens) – a Python check run in the task container verifies that each
    contract path exists, is a regular non-empty file (not a symlink), and parses in its format: JSON/YAML load,
-   CSV line count, `py_compile`, DOCX/XLSX zip integrity, PDF header + `%PDF`, IFC header. A failure here is the
-   cheapest possible signal in the harness.
+   CSV line count, `py_compile`, DOCX/XLSX zip integrity, PDF header + `%PDF`, IFC header. It also measures
+   **contract coverage**: how many of the planner's `must_include` items appear in the deliverable's extracted
+   text (a `COVERAGE` finding when none does). A failure here is the cheapest possible signal in the harness.
 5. **Critic** – a fresh conversation (task + contract + gate report + the worker's summary) with read-only tools.
    It opens every deliverable, recomputes the key numbers with Python, and hunts the documented failure modes:
    misread drawing callout, wrong code clause or edition, unit error, missing sub-answer, early stop, placeholder

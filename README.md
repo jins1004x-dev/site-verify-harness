@@ -15,13 +15,13 @@
 | `writeup_draft.md` | Stage 1 루브릭에 맞춘 영문 초안(자리표시자 포함) |
 | `figures/` | `fig1_architecture.png/.svg` (그림 1) · 그림 2·3 생성 스크립트(`tools/make_figures.py`) |
 | `.github/workflows/kit_check.yml` | GitHub Actions에서 `kit check`·`eval/run.py` 실행 |
-| `tests/` | 목 평가자(WebSocket)·목 모델·목 MCP로 프로토콜 E2E 9개 테스트 |
+| `tests/` | 목 평가자(WebSocket)·목 모델·목 MCP로 프로토콜 E2E 10개 테스트 |
 | `artifacts/` | **없음** — `eval/run.py` 실행 후 생성·커밋 |
 
 ## 로컬에서 지금 되는 검증
 
 ```bash
-python -m pytest -q tests/                 # 9 passed (Docker·모델 불필요)
+python -m pytest -q tests/                 # 10 passed (Docker·모델 불필요)
 python tools/wordcount.py writeup_draft.md # 단어수 ≤ 2000
 python tools/make_architecture.py           # 그림 1 재생성
 python tools/make_figures.py --self-test    # 그림 2·3 스크립트 자가시험

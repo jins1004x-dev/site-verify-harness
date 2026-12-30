@@ -94,3 +94,27 @@ def test_clip_keeps_head_and_tail():
   long = "a" * 100 + "MIDDLE" + "b" * 100
   out = harness.clip(long, 60)
   assert out.startswith("a") and out.endswith("b") and "characters cut" in out
+
+
+def test_gate_script_contract_coverage(tmp_path):
+  import json
+  import subprocess
+  memo = tmp_path / "memo.md"
+  memo.write_text("The concrete mix design is 4000 psi at 28 days per ACI 318-19.")
+  spec = [{"path": str(memo), "terms": ["concrete mix design", "vapor barrier"]}]
+  cmd = "set -u\n" + harness.GATE_TEMPLATE.replace("$1", harness._sh_quote(json.dumps(spec)))
+  out = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True).stdout
+  assert out.startswith("OK\t"), out
+  assert "contract coverage 1/2" in out and "vapor barrier" in out
+
+  # nothing from the contract appears -> the gate flags COVERAGE (a problem line)
+  spec = [{"path": str(memo), "terms": ["vapor barrier"]}]
+  cmd = "set -u\n" + harness.GATE_TEMPLATE.replace("$1", harness._sh_quote(json.dumps(spec)))
+  out = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True).stdout
+  assert out.startswith("COVERAGE\t"), out
+
+  # a missing deliverable is flagged MISSING
+  spec = [{"path": str(tmp_path / "nope.docx"), "terms": []}]
+  cmd = "set -u\n" + harness.GATE_TEMPLATE.replace("$1", harness._sh_quote(json.dumps(spec)))
+  out = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True).stdout
+  assert out.startswith("MISSING\t"), out

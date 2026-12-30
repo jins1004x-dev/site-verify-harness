@@ -427,15 +427,15 @@ def compact(messages: list[dict], limit_tokens: int = CONTEXT_TOKEN_LIMIT) -> bo
       changed = True
   if est_tokens(messages) <= limit_tokens:
     return changed
-  # Pass 2: drop the oldest steps, keeping the opening system+user turns and
-  # the newest step. An assistant tool-call message is never split from its
-  # tool results.
+  # Pass 2: drop the oldest steps, pinning the opening system+user turns (the
+  # task and the deliverable contract live there) and the newest step. An
+  # assistant tool-call message is never split from its tool results.
   system = messages[0]
   body = messages[1:]
   segs = _segments(body)
   dropped = 0
   while len(segs) > 2 and est_tokens([system, *[m for s in segs for m in s]]) > limit_tokens:
-    segs.pop(0)
+    segs.pop(1)  # index 0 is the opening user turn: the task + contract, always kept
     dropped += 1
   if dropped:
     note = {
@@ -443,9 +443,7 @@ def compact(messages: list[dict], limit_tokens: int = CONTEXT_TOKEN_LIMIT) -> bo
         "content": f"[{dropped} earlier steps were dropped from this transcript to save context. "
         "The deliverable contract above and the files on disk are the source of truth.]",
     }
-    # Insert the note after the opening user message.
-    first = segs[0]
-    segs[0] = [first[0], note] if first[0].get("role") == "user" else [note, *first]
+    segs.insert(1, [note])
     messages[1:] = [m for s in segs for m in s]
     changed = True
   return changed
@@ -804,14 +802,48 @@ def _json_literal(value) -> str:
 
 GATE_TEMPLATE = r"""
 python3 - $1 <<'PY'
-import json, os, sys, zipfile, subprocess
-paths = json.loads(sys.argv[1])
+import json, os, re, sys, zipfile, subprocess
+spec = json.loads(sys.argv[1])
+if spec and isinstance(spec[0], str):
+    spec = [{'path': s, 'terms': []} for s in spec]
+
+
+def file_text(path, ext):
+    try:
+        if ext in ('.docx', '.xlsx', '.pptx'):
+            z = zipfile.ZipFile(path)
+            parts = [re.sub(r'<[^>]+>', ' ', z.read(n).decode('utf-8', 'replace'))
+                     for n in z.namelist()
+                     if n.endswith('.xml') and ('document' in n or 'sheet' in n or 'sharedStrings' in n or 'slide' in n)]
+            return ' '.join(parts)
+        with open(path, 'rb') as fh:
+            return fh.read(2000000).decode('utf-8', 'ignore')
+    except Exception:
+        return ''
+
+
+def coverage(path, ext, terms):
+    # how many of the contract's must_include items appear in the deliverable text
+    words = []
+    for t in terms or []:
+        ws = [w for w in re.findall(r'[A-Za-z0-9\uac00-\ud7a3]{3,}', str(t).lower())][:5]
+        if ws:
+            words.append((str(t), ws))
+    if not words:
+        return None
+    low = file_text(path, ext).lower()
+    if len(low) < 10:
+        return None
+    missing = [t for t, ws in words if not any(w in low for w in ws)]
+    return len(words) - len(missing), len(words), missing
+
+
 res = []
-for p in paths:
+for item in spec:
+    p = item.get('path', '')
+    terms = item.get('terms') or []
+    is_dir = p.endswith('/')
     p = p.rstrip('/') or '/'
-    is_dir = p.endswith('/') if isinstance(p, str) else False
-    if isinstance(p, dict):
-        is_dir = bool(p.get('dir')); p = p['path']
     if not os.path.exists(p):
         res.append(('MISSING', p, 'path does not exist')); continue
     if os.path.islink(p):
@@ -840,24 +872,36 @@ for p in paths:
             note = f'{lines} lines'
         elif ext == '.py':
             r = subprocess.run([sys.executable, '-m', 'py_compile', p], capture_output=True, text=True)
-            res.append(('OK' if r.returncode == 0 else 'UNPARSEABLE', p, f'{size} bytes, ' + ('python compiles' if r.returncode == 0 else r.stderr[-300:])))
-            continue
-        elif ext in ('.docx', '.xlsx', '.pptx', '.zip', '.ifc'):
-            if ext in ('.docx', '.xlsx', '.pptx'):
-                z = zipfile.ZipFile(p); bad = z.testzip(); note = f'zip ok, {len(z.namelist())} parts' if bad is None else f'zip bad entry {bad}'
-            else:
-                with open(p, 'rb') as fh: head = fh.read(64)
-                note = head[:20].decode('utf-8', 'replace').strip()
+            if r.returncode != 0:
+                res.append(('UNPARSEABLE', p, f'{size} bytes, ' + r.stderr[-300:])); continue
+            note = 'python compiles'
+        elif ext in ('.docx', '.xlsx', '.pptx'):
+            z = zipfile.ZipFile(p); bad = z.testzip()
+            note = f'zip ok, {len(z.namelist())} parts' if bad is None else f'zip bad entry {bad}'
+            if bad is not None:
+                res.append(('UNPARSEABLE', p, note)); continue
         elif ext == '.pdf':
             with open(p, 'rb') as fh: head = fh.read(5)
-            note = 'pdf header ok' if head.startswith(b'%PDF') else 'NOT a PDF header'
             if not head.startswith(b'%PDF'):
-                res.append(('UNPARSEABLE', p, note)); continue
+                res.append(('UNPARSEABLE', p, 'NOT a PDF header')); continue
+            note = 'pdf header ok'
+        elif ext == '.ifc':
+            with open(p, 'rb') as fh: head = fh.read(64)
+            note = head[:30].decode('utf-8', 'replace').strip()
         else:
             with open(p, 'rb') as fh: head = fh.read(200)
             note = 'text' if all(b >= 9 for b in head) else 'binary'
     except Exception as e:
         res.append(('UNPARSEABLE', p, f'{size} bytes, {type(e).__name__}: {e}')); continue
+    cov = coverage(p, ext, terms) if terms else None
+    if cov is not None:
+        got, total, missing = cov
+        note += f' | contract coverage {got}/{total}'
+        if missing and got == 0:
+            res.append(('COVERAGE', p, f'{size} bytes, {note}; none of the contract items found: ' + '; '.join(missing[:3])))
+            continue
+        if missing:
+            note += ' (missing: ' + '; '.join(missing[:4])[:300] + ')'
     res.append(('OK', p, f'{size} bytes, {note}'))
 for status, p, note in res:
     print(f'{status}\t{p}\t{note}')
@@ -870,12 +914,17 @@ async def run_gate(ctx: Ctx, deliverables: list) -> str:
   if not deliverables:
     ctx.gate = "No deliverable paths were identified by the planner; check the task for its deliverables."
     return ctx.gate
+  terms_by_path: dict[str, list] = {}
+  for d in (ctx.contract or {}).get("deliverables") or []:
+    if isinstance(d, dict) and d.get("path"):
+      terms_by_path[str(d["path"])] = [str(x) for x in (d.get("must_include") or []) if str(x).strip()]
   spec = []
   for d in deliverables:
-    if isinstance(d, str):
-      spec.append(d)
-    elif isinstance(d, dict) and d.get("path"):
-      spec.append(d["path"] + ("/" if str(d["path"]).endswith("/") else ""))
+    path = d if isinstance(d, str) else (d.get("path") if isinstance(d, dict) else None)
+    if not path:
+      continue
+    terms = terms_by_path.get(path) or (terms_by_path.get(path.rstrip("/")) or [])
+    spec.append({"path": path, "terms": terms})
   payload = _json_literal(spec)
   # The shell-quoted JSON payload becomes the script's sys.argv[1] ($1).
   cmd = "set -u\n" + GATE_TEMPLATE.replace("$1", _sh_quote(payload))
