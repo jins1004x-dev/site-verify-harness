@@ -1,0 +1,226 @@
+# PLE Competition Kit checks in GitHub Actions.
+#
+# The work machine has no Docker, so every Docker-dependent step of the kit
+# (`kit check`, `eval/run.py`) runs here on GitHub-hosted runners (Docker is
+# preinstalled on ubuntu-latest). Static steps that need no Docker also run
+# here so a push is always validated: `kit validate`, unit + protocol tests.
+#
+# Jobs
+#   validate-and-tests     no secrets. submission.yaml rules, pytest (mock
+#                          evaluator + mock model), kit artifacts (if present)
+#   kit-check-local-model  needs a personal model key secret. Copies the repo,
+#                          switches model_api to a personal model (local runs
+#                          only, allowed for dev by the organiser FAQ), then
+#                          runs the full `kit check --cancel-test`:
+#                          build -> model -> listen -> smoke -> mcp -> cancel
+#   dev-set-personal-model manual. Runs eval/run.py on a subset of dev tasks
+#                          with a personal model + judge, uploads artifacts/.
+#                          The 12 MCP rubric tasks need ~17 GB images and
+#                          12 GB RAM: use a larger runner or your own PC.
+#   kit-check-sponsored    manual, self-hosted runner with GCP access only:
+#                          runs kit check on the declared google-cloud model
+#                          through kit/model_proxy.
+#
+# Secrets (Settings -> Secrets and variables -> Actions)
+#   MODEL_SECRET_NAME   name of the key variable to pass to the kit, e.g.
+#                       GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY
+#   <that name>         the personal API key
+#   HF_TOKEN            Hugging Face read token (gated dev-set dataset)
+#   JUDGE_API_KEY / JUDGE_BASE_URL (optional; default judge = the entry's model)
+
+name: ple-kit-check
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      local_model_api:
+        description: "Personal model for kit check (local runs only), e.g. gemini/gemini-2.5-flash or openai/gpt-4.1-mini"
+        required: false
+        default: ""
+      dev_tasks:
+        description: "Comma-separated dev task ids for eval/run.py (empty = all 29)"
+        required: false
+        default: ""
+      trials:
+        description: "Parallel tasks for eval/run.py"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit and protocol tests (mock evaluator, no Docker, no model)
+        run: |
+          python -m pip install --quiet pytest openai==3.77.0 websockets==17.4
+          python -m pytest -q tests/
+
+      - uses: astral-sh/setup-uv@v6
+      - name: Fetch the competition kit (outside the entry repo)
+        run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
+      - name: kit validate (submission.yaml rules)
+        run: |
+          cd "$RUNNER_TEMP/ple"
+          uv run python -m kit validate "$GITHUB_WORKSPACE"
+      - name: kit artifacts (if artifacts/ has been committed)
+        run: |
+          cd "$RUNNER_TEMP/ple"
+          if [ -d "$GITHUB_WORKSPACE/artifacts" ]; then
+            uv run python -m kit artifacts "$GITHUB_WORKSPACE"
+          else
+            echo "::notice::artifacts/ not committed yet - run eval/run.py on a Docker machine first"
+          fi
+      - name: Figures regenerate from committed data
+        run: python tools/make_architecture.py --out figures
+
+  kit-check-local-model:
+    # Full Docker kit check against a personal model key (dev only).
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.local_model_api != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LOCAL_MODEL_API: ${{ inputs.local_model_api }}
+      MODEL_SECRET_NAME: ${{ secrets.MODEL_SECRET_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require the personal key secret
+        env:
+          MODEL_KEY: ${{ secrets[secrets.MODEL_SECRET_NAME] }}
+        run: |
+          if [ -z "$MODEL_KEY" ]; then
+            echo "::error::secret ${MODEL_SECRET_NAME:-MODEL_SECRET_NAME} is not set"; exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@v6
+      - name: Fetch the competition kit
+        run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
+
+      - name: Point submission.yaml at the personal model (local runs only)
+        run: |
+          python - "$LOCAL_MODEL_API" <<'PY'
+          import re, pathlib, sys
+          p = pathlib.Path("submission.yaml")
+          text = p.read_text()
+          text = re.sub(r"^model_api:.*$", f"model_api: {sys.argv[1]}", text, flags=re.M)
+          p.write_text(text)
+          PY
+          git config user.name "ple-kit-ci"
+          git config user.email "ple-kit-ci@users.noreply.github.com"
+          git commit -am "ci: switch model_api to personal model for local kit check"
+          grep '^model_api' submission.yaml
+
+      - name: kit check --cancel-test (build, model, listen, smoke, mcp, cancel)
+        env:
+          MODEL_KEY: ${{ secrets[secrets.MODEL_SECRET_NAME] }}
+        run: |
+          ENV_FILE="$RUNNER_TEMP/local.env"
+          echo "${MODEL_SECRET_NAME}=${MODEL_KEY}" > "$ENV_FILE"
+          cd "$RUNNER_TEMP/ple"
+          uv run python -m kit check "$GITHUB_WORKSPACE" --cancel-test --env-file "$ENV_FILE"
+
+      - name: Upload kit logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plebench-logs
+          path: ~/.cache/plebench
+          if-no-files-found: ignore
+
+  dev-set-personal-model:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.local_model_api != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      LOCAL_MODEL_API: ${{ inputs.local_model_api }}
+      MODEL_SECRET_NAME: ${{ secrets.MODEL_SECRET_NAME }}
+      DEV_TASKS: ${{ inputs.dev_tasks }}
+      TRIALS: ${{ inputs.trials }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+      - name: Fetch the competition kit and install Harbor
+        run: |
+          git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
+          uv tool install harbor==0.20.0 --with websockets
+
+      - name: Point submission.yaml at the personal model (local runs only)
+        run: |
+          python - "$LOCAL_MODEL_API" <<'PY'
+          import re, pathlib, sys
+          p = pathlib.Path("submission.yaml")
+          text = re.sub(r"^model_api:.*$", f"model_api: {sys.argv[1]}", p.read_text(), flags=re.M)
+          p.write_text(text)
+          PY
+          git config user.name "ple-kit-ci"
+          git config user.email "ple-kit-ci@users.noreply.github.com"
+          git commit -am "ci: switch model_api to personal model for the dev run"
+
+      - name: eval/run.py (writes artifacts/ into the entry)
+        env:
+          MODEL_KEY: ${{ secrets[secrets.MODEL_SECRET_NAME] }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          JUDGE_API_KEY: ${{ secrets.JUDGE_API_KEY }}
+          JUDGE_BASE_URL: ${{ secrets.JUDGE_BASE_URL }}
+        run: |
+          ENV_FILE="$RUNNER_TEMP/local.env"
+          {
+            echo "${MODEL_SECRET_NAME}=${MODEL_KEY}"
+            [ -n "$HF_TOKEN" ] && echo "HF_TOKEN=${HF_TOKEN}"
+            [ -n "$JUDGE_API_KEY" ] && echo "JUDGE_API_KEY=${JUDGE_API_KEY}"
+            [ -n "$JUDGE_BASE_URL" ] && echo "JUDGE_BASE_URL=${JUDGE_BASE_URL}"
+          } > "$ENV_FILE"
+          cd "$RUNNER_TEMP/ple"
+          ARGS=("$GITHUB_WORKSPACE" --env-file "$ENV_FILE" --trials "$TRIALS")
+          if [ -n "$DEV_TASKS" ]; then ARGS+=(--tasks "$DEV_TASKS"); fi
+          uv run python eval/run.py "${ARGS[@]}"
+
+      - name: Upload artifacts + run results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-artifacts
+          path: |
+            artifacts/**
+            runs/**/results.json
+          if-no-files-found: warn
+
+  kit-check-sponsored:
+    # The real thing: the declared google-cloud model, through kit/model_proxy.
+    # Needs a self-hosted runner with Docker + `gcloud auth application-default
+    # login`, and secrets MODEL_PROXY_URL / MODEL_PROXY_KEY / VERTEXAI_PROJECT.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.local_model_api == 'sponsored' }}
+    runs-on: [self-hosted, docker, gcp]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: git clone --depth 1 https://github.com/google-research/ple.git "$RUNNER_TEMP/ple"
+      - name: Start the model proxy and run kit check on the declared model
+        env:
+          VERTEXAI_PROJECT: ${{ secrets.VERTEXAI_PROJECT }}
+          MODEL_PROXY_KEY: ${{ secrets.MODEL_PROXY_KEY }}
+        run: |
+          cd "$RUNNER_TEMP/ple"
+          MODEL_PROXY_KEY="${MODEL_PROXY_KEY:-$(openssl rand -hex 24)}"
+          export MODEL_PROXY_KEY MODEL_PROXY_URL=http://localhost:4000
+          kit/model_proxy/start.sh &
+          for i in $(seq 1 60); do curl -sf "$MODEL_PROXY_URL" >/dev/null && break; sleep 2; done
+          uv run python -m kit check "$GITHUB_WORKSPACE" --cancel-test

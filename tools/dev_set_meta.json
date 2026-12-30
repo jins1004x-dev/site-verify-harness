@@ -1,0 +1,294 @@
+{
+ "tasks_revision": "b3857a3fea39a695e18f845d4a88f29442e96e75",
+ "tasks": {
+  "data-hall-mep-routing": {
+   "domain": "Mechanical engineering",
+   "grading": "checks",
+   "title": "Clash-free MEP routing through a data hall",
+   "deliverables": [
+    "/app/files/dc_model__hall_seed000_d000__mep_routing/output/solution.py"
+   ],
+   "final_message": false
+  },
+  "fire-test-validation-memo": {
+   "domain": "Mechanical engineering",
+   "grading": "rubric",
+   "title": "Validation memo for a fire-resistance simulation against its test",
+   "deliverables": [
+    "/app/files/"
+   ],
+   "final_message": true
+  },
+  "data-hall-mep-routing-offset": {
+   "domain": "Mechanical engineering",
+   "grading": "checks",
+   "title": "Clash-free MEP routing through a data hall on an offset structural grid",
+   "deliverables": [
+    "/app/files/dc_model__hall_seed005_d100__mep_routing/output/solution.py"
+   ],
+   "final_message": false
+  },
+  "eor-review-corrections": {
+   "domain": "Structural engineering",
+   "grading": "checks-judge",
+   "title": "Issue an engineer-of-record review's corrections to two bid packages",
+   "deliverables": [
+    "/filesystem/dc_structural__eor_revision__blind/output/submission.zip",
+    "/filesystem/filesystem/dc_structural__eor_revision__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "foundation-strategy": {
+   "domain": "Civil engineering",
+   "grading": "checks-judge",
+   "title": "Spread footings or aggregate piers for six data-campus building pads",
+   "deliverables": [
+    "/filesystem/dc_structural__foundation_strategy__blind/output/submission.zip",
+    "/filesystem/filesystem/dc_structural__foundation_strategy__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "landscape-sheet-revision": {
+   "domain": "Civil engineering",
+   "grading": "rubric",
+   "title": "Street-tree revision worked into a landscape resubmittal",
+   "deliverables": [
+    "/app/files/"
+   ],
+   "final_message": true
+  },
+  "data-center-site-model": {
+   "domain": "Civil engineering",
+   "grading": "checks",
+   "title": "Feasible data-center site design as an IFC model",
+   "deliverables": [
+    "/app/files/frontier__DCBim__p6_002/submission/model.ifc"
+   ],
+   "final_message": false
+  },
+  "engineers-estimate-check": {
+   "domain": "Civil engineering",
+   "grading": "rubric",
+   "title": "Engineer's estimate checked before a bond conversation",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "footing-settlement-verification": {
+   "domain": "Civil engineering",
+   "grading": "rubric",
+   "title": "Settlement verification of a building block's spread footings on clay",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "solar-supplemental-review": {
+   "domain": "Electrical engineering",
+   "grading": "rubric",
+   "title": "Supplemental interconnection review memo for a solar project",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "solar-witness-test-package": {
+   "domain": "Electrical engineering",
+   "grading": "rubric",
+   "title": "Witness-test scope and schedule for municipal solar arrays",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "frame-extension-method": {
+   "domain": "Civil engineering",
+   "grading": "checks",
+   "title": "Method package for a frame extension over an occupied floor",
+   "deliverables": [
+    "/filesystem/field_eng__constructability_4d__blind/output/submission.zip",
+    "/filesystem/filesystem/field_eng__constructability_4d__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "fire-solve-convergence": {
+   "domain": "Mechanical engineering",
+   "grading": "rubric",
+   "title": "Disposition of a non-converging fire-simulation solve",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "les-mesh-resolution": {
+   "domain": "Mechanical engineering",
+   "grading": "rubric",
+   "title": "Mesh-resolution basis for an LES fire case",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "mv-conveyance-study": {
+   "domain": "Electrical engineering",
+   "grading": "checks",
+   "title": "Conveyance study for a 13.8 kV site distribution",
+   "deliverables": [
+    "/filesystem/final_batch4__electrical_task12_conveyance_study__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "data-hall-device-takeoff": {
+   "domain": "Electrical engineering",
+   "grading": "checks",
+   "title": "Device takeoff and priced bill of materials for a data hall",
+   "deliverables": [
+    "/filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "division-26-specifications": {
+   "domain": "Electrical engineering",
+   "grading": "checks",
+   "title": "Division 26 project specifications for an Army facility",
+   "deliverables": [
+    "/filesystem/final_batch4__electrical_task8_electrical_specs__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "heat-rejection-life-cycle-cost": {
+   "domain": "Mechanical engineering",
+   "grading": "checks",
+   "title": "Life-cycle cost of a condenser-water heat rejection replacement",
+   "deliverables": [
+    "/filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "cooling-water-flush-plan": {
+   "domain": "Mechanical engineering",
+   "grading": "checks",
+   "title": "Flushing and passivation of a data hall's process cooling water",
+   "deliverables": [
+    "/filesystem/final_batch4__mechanical_task5_pcw_flush_mop__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "wind-diaphragm-shear": {
+   "domain": "Structural engineering",
+   "grading": "checks",
+   "title": "Roof diaphragm shears and shear-wall loads for wind",
+   "deliverables": [
+    "/filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "seismic-diaphragm-shear": {
+   "domain": "Structural engineering",
+   "grading": "checks",
+   "title": "Seismic diaphragm shears and shear-wall loads",
+   "deliverables": [
+    "/filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "roof-deck-design": {
+   "domain": "Structural engineering",
+   "grading": "checks",
+   "title": "Roof deck design for gravity and lateral loads",
+   "deliverables": [
+    "/filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip"
+   ],
+   "final_message": false
+  },
+  "fill-compaction-acceptance": {
+   "domain": "Civil engineering",
+   "grading": "rubric",
+   "title": "Acceptance of slab-on-grade fill compaction testing",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "shoring-design-verification": {
+   "domain": "Civil engineering",
+   "grading": "rubric",
+   "title": "Verification of a revised shoring design ahead of an excavation",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "emergency-spillway-check": {
+   "domain": "Civil engineering",
+   "grading": "rubric",
+   "title": "Emergency spillway check behind a plan-check comment",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "pre-application-capacity-response": {
+   "domain": "Electrical engineering",
+   "grading": "rubric",
+   "title": "Response to a pre-application request for feeder capacity",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "permission-to-operate-memo": {
+   "domain": "Electrical engineering",
+   "grading": "rubric",
+   "title": "Permission-to-operate memo for an office complex's PV system",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "backfeed-energization-reply": {
+   "domain": "Electrical engineering",
+   "grading": "rubric",
+   "title": "Reply on a community solar site's backfeed energization date",
+   "deliverables": [
+    "/filesystem/",
+    "/app/output/",
+    "/app/tools/.apps_data/"
+   ],
+   "final_message": true
+  },
+  "lv-cable-sizing": {
+   "domain": "Electrical engineering",
+   "grading": "checks-judge",
+   "title": "Low-voltage wire schedule with voltage drop and duct-bank ampacity",
+   "deliverables": [
+    "/filesystem/electrical__lv_cable_sizing__blind/output/submission.zip",
+    "/filesystem/filesystem/electrical__lv_cable_sizing__blind/output/submission.zip"
+   ],
+   "final_message": false
+  }
+ }
+}

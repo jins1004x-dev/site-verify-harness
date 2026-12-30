@@ -1,0 +1,11 @@
+name: site-verify-harness
+model_api: google-cloud/gemini-helium
+install: >-
+  uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  REASONING_EFFORT: "xhigh"
+  TOKEN_BUDGET: "85000000"
+  CONTEXT_TOKEN_LIMIT: "130000"
+  MAX_FIX_ROUNDS: "2"

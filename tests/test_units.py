@@ -1,0 +1,96 @@
+# Copyright 2026 The site-verify-harness authors. Apache-2.0.
+"""Unit tests for the pure helpers in harness.py (no server, no model)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import harness  # noqa: E402
+
+
+def test_parse_json_object_fenced_and_noisy():
+  text = "Here is the contract:\n```json\n{\"deliverables\": [{\"path\": \"/a/b.docx\"}]}\n```\nDone."
+  assert harness.parse_json_object(text) == {"deliverables": [{"path": "/a/b.docx"}]}
+  assert harness.parse_json_object("{\"verdict\": \"pass\", \"gaps\": []}")["verdict"] == "pass"
+  assert harness.parse_json_object("no json here") is None
+  assert harness.parse_json_object("") is None
+  # braces inside strings must not break the scan
+  noisy = "prefix {\"gap\": \"use {x} and } here\", \"verdict\": \"revise\"} suffix"
+  assert harness.parse_json_object(noisy)["verdict"] == "revise"
+
+
+def test_effort_for_families():
+  assert harness.effort_for("claude-opus-5-5") == "max"
+  assert harness.effort_for("glm-5.2") == "max"
+  assert harness.effort_for("gemini-4-neon") == "xhigh"
+  assert harness.effort_for("gemini-helium") == "xhigh"
+  assert harness.effort_for("gemini-4-argon") == "high"
+  assert harness.effort_for("gpt-oss-120b") == "high"
+
+
+def test_budget_counts_and_caps(monkeypatch):
+  monkeypatch.setattr(harness, "MODEL", "gemini-helium")
+  b = harness.Budget(cap=10_000)
+  b.add(5000, 1000, cached=2000)
+  assert b.total == 6000
+  assert b.calls == 1
+  assert b.has_room(reserve=1500)  # 6000 < 10000 - 1500
+  b.add(3000, 500, cached=0)
+  assert not b.has_room(reserve=1500)  # 9500 >= 8500
+  # gemini-helium pricing: $1.50 in / $7.50 out / $0.075 cached per 1M
+  cost = harness.Budget()
+  cost.add(1_000_000, 0, cached=1_000_000)
+  assert abs(cost.cost_usd - 0.075) < 1e-9
+
+
+def test_compact_shortens_then_drops_without_orphan_tools():
+  msgs = [
+      {"role": "system", "content": "s" * 400},
+      {"role": "user", "content": "task"},
+  ]
+  for i in range(30):
+    msgs.append({"role": "assistant", "content": None, "tool_calls": [
+        {"id": f"c{i}", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]})
+    msgs.append({"role": "tool", "tool_call_id": f"c{i}", "content": "x" * 20000})
+  before = harness.est_tokens(msgs)
+  assert before > 130000
+  changed = harness.compact(msgs, limit_tokens=30000)
+  assert changed
+  assert harness.est_tokens(msgs) <= 30000
+  # integrity: every tool message follows its assistant tool-call message and
+  # no assistant tool call is left without its result
+  for idx, m in enumerate(msgs):
+    if m["role"] == "tool":
+      assert msgs[idx - 1]["role"] in ("assistant", "tool")
+  pending = 0
+  for m in msgs:
+    if m["role"] == "assistant" and m.get("tool_calls"):
+      pending = len(m["tool_calls"])
+    elif m["role"] == "tool":
+      pending -= 1
+      assert pending >= 0
+  assert msgs[0]["role"] == "system" and msgs[1]["role"] == "user"
+
+
+def test_guess_and_contract_paths():
+  instruction = "Save the memo to /app/output/memo.docx and the table to /app/output/quantities.csv. Ignore v1.2.3."
+  assert harness.guess_deliverables(instruction) == ["/app/output/memo.docx", "/app/output/quantities.csv"]
+  contract = {"deliverables": [{"path": "/x/model.ifc", "format": "ifc"}, {"path": "/x/notes.md"}]}
+  assert harness.contract_paths(contract, instruction) == ["/x/model.ifc", "/x/notes.md"]
+  assert harness.contract_paths({}, instruction) == ["/app/output/memo.docx", "/app/output/quantities.csv"]
+
+
+def test_sh_quote_roundtrip():
+  import subprocess
+  payload = '["/a b/o\'k.json"]'
+  out = subprocess.run(["bash", "-c", f"printf %s {harness._sh_quote(payload)}"], capture_output=True, text=True).stdout
+  assert out == payload
+
+
+def test_clip_keeps_head_and_tail():
+  long = "a" * 100 + "MIDDLE" + "b" * 100
+  out = harness.clip(long, 60)
+  assert out.startswith("a") and out.endswith("b") and "characters cut" in out
