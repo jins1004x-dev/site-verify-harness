@@ -12,14 +12,14 @@
 |---|---|---|
 | `submission.yaml` | 완성 (entry `site-verify-harness`, `google-cloud/gemini-helium`) | `kit validate` 통과: `ok: site-verify-harness, google-cloud/gemini-helium (Gemini Helium); egress none` |
 | `serve.py` | 완성 — WebSocket 진입점, `taskbridge.run(harness.solve)` | 아래 테스트로 확인 |
-| `harness.py` | 완성 — 7단계 루프(Recon→Plan→Work→Gate→Critic→Fix×2→Final), 시간·토큰 예산, MCP 카탈로그 오프로드, 컨텍스트 압축 | 단위 8(게이트 계약 커버리지 포함) + 프로토콜 E2E 2 = **10 tests passed** |
+| `harness.py` | 완성 — 7단계 루프(Recon→Plan→Work→Gate→Critic→Fix×2→Final), 시간·토큰 예산, MCP 카탈로그 오프로드, 컨텍스트 압축, zip 게이트·요구 파일명 검사·도메인 힌트 | 단위 12 + 프로토콜 E2E 2 = **14 tests passed** |
 | `taskbridge.py` | 대회 샘플 그대로 (Apache-2.0, 1,528줄) | — |
 | `LICENSE` | Apache-2.0 | 제출 요건 |
 | `.github/workflows/kit_check.yml` | 완성 — Docker 없는 로컬 환경 대신 GitHub Actions에서 `kit check` | YAML 파싱 확인 |
 | `writeup_draft.md` | 1차 초안 (영문, 1,233단어 / 2,000 한도, 자리표시자 73개) | `tools/wordcount.py` |
 | `figures/fig1_architecture.png/.svg` | 완성 (그림 1: 아키텍처) | `tools/make_architecture.py` |
 | `tools/make_figures.py` | 완성 — `runs/*/results.json`에서 그림 2(점수-비용)·그림 3(실패 분해) 생성 | `--self-test` 통과 |
-| `tests/` | 목 평가자(WebSocket)·목 모델(OpenAI 호환)·목 MCP 앱으로 실제 프로토콜 E2E | `pytest -q tests/` → 10 passed |
+| `tests/` | 목 평가자(WebSocket)·목 모델(OpenAI 호환)·목 MCP 앱으로 실제 프로토콜 E2E | `pytest -q tests/` → 14 passed |
 | `artifacts/` | **없음** — Docker + 모델 키로 `eval/run.py`를 돌려야 생성됨 (임의 생성 금지) | 미실행 |
 
 > ⚠️ **아직 없는 것**: `artifacts/` (dev 29과제 결과). 이 폴더는 반드시 `uv run python eval/run.py`가 만든 것이어야
@@ -72,6 +72,7 @@
 | 날짜(KST) | 할 일 | 담당 |
 |---|---|---|
 | **D-6 · 12/31(목) 오전** | ✅ 골격 완성·로컬 테스트 10건 통과·kit validate 통과 | AI팀(완료) |
+| **D-6 · 12/31(목) 09:3x** | ✅ HF dev 29과제 메타데이터 비공개 분석(`private_analysis/`, gitignore) → zip 게이트·파일명 검사·도메인 힌트·시간 배분 반영, 14 tests passed, Actions `validate-and-tests` success (commit b029a1b) | AI팀(완료) |
 | **D-6 · 12/31** | ① Kaggle 가입·대회 Join·규칙 동의 ② GitHub 저장소 생성 + 이 폴더 push (비공개면 `ple-submission` 앱 설치) ③ Hugging Face 데이터셋 약관 동의 + read 토큰 발급 ④ 개인 모델 키(예: Gemini API) 준비 → Actions secrets 등록 | **대표님** (계정·인증) |
 | **D-6 · 12/31 저녁** | Actions `kit-check-local-model` 수동 실행(`local_model_api: gemini/<모델>`) → build/listen/smoke/mcp/cancel 통과 확인. 실패 로그로 하네스 수정 | AI팀(로컬) + CI |
 | **D-5 · 1/1** | `dev-set-personal-model`로 **비-MCP `checks` 5과제** 먼저 실행(`data-hall-mep-routing`, `wind-diaphragm-shear`, `roof-deck-design`, `seismic-diaphragm-shear`, `mv-conveyance-study` 등) → 실제 평가자 적합성 확인, 게이트/크리틱 동작 점검 | CI + AI팀 |
