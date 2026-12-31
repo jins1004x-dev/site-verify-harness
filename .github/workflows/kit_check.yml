@@ -68,7 +68,7 @@ jobs:
           python-version: "3.12"
       - name: Unit and protocol tests (mock evaluator, no Docker, no model)
         run: |
-          python -m pip install --quiet pytest openai==3.77.0 websockets==17.4
+          python -m pip install --quiet pytest openai==3.77.0 websockets==17.4 matplotlib==3.11.2
           python -m pytest -q tests/
 
       - uses: astral-sh/setup-uv@v6
