@@ -72,6 +72,28 @@ def effort_for(model: str) -> str:
 EFFORT = os.environ.get("REASONING_EFFORT") or effort_for(MODEL)
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
 
+# A dev run on a personal model (openai/<id>, gemini/<id> through the provider's
+# OpenAI-compatible endpoint) may reject reasoning_effort or max_completion_tokens
+# with HTTP 400. Drop the parameter the provider names once and retry instead of
+# losing the whole task to one 400. The sponsored gateway accepts both.
+_REASONING_PARAM_OK = True
+_MAX_TOKENS_KEY = "max_completion_tokens"
+
+
+def adapt_400(exc: Exception) -> str:
+  """Returns the parameter to drop when a 400 names reasoning_effort or max_completion_tokens."""
+  global _REASONING_PARAM_OK, _MAX_TOKENS_KEY
+  if getattr(exc, "status_code", None) != 400:
+    return ""
+  low = str(exc).lower()
+  if "reasoning_effort" in low and _REASONING_PARAM_OK:
+    _REASONING_PARAM_OK = False
+    return "reasoning_effort"
+  if "max_completion_tokens" in low and _MAX_TOKENS_KEY == "max_completion_tokens":
+    _MAX_TOKENS_KEY = "max_tokens"
+    return "max_completion_tokens"
+  return ""
+
 # Locked Stage-2 price table (USD per 1M tokens: input, output, cached input).
 PRICES = {
     "gemini-4-carbon": (4.00, 20.00, 0.20),
@@ -717,12 +739,10 @@ async def call_model(ctx: Ctx, messages: list[dict], tools: list[dict] | None,
     if remaining <= 1 or ctx.session.cancelled.is_set():
       return None
     compact(messages)
-    kwargs = dict(
-        model=MODEL,
-        messages=marked(messages),
-        reasoning_effort=EFFORT,
-        max_completion_tokens=MAX_OUTPUT_TOKENS,
-    )
+    kwargs = dict(model=MODEL, messages=marked(messages))
+    if _REASONING_PARAM_OK and EFFORT:
+      kwargs["reasoning_effort"] = EFFORT
+    kwargs[_MAX_TOKENS_KEY] = MAX_OUTPUT_TOKENS
     if tools:
       kwargs["tools"] = tools
       kwargs["tool_choice"] = tool_choice
@@ -733,6 +753,10 @@ async def call_model(ctx: Ctx, messages: list[dict], tools: list[dict] | None,
     except asyncio.TimeoutError:
       return None
     except openai.APIError as exc:
+      dropped = adapt_400(exc)
+      if dropped:
+        await ctx.session.log(f"[{phase}] provider rejected {dropped}; retrying without it")
+        continue
       if await recover(ctx, messages, exc, waits, deadline):
         continue
       raise

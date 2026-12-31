@@ -201,3 +201,23 @@ def test_phase_shares_and_domain_hint():
   # mixed signal (busway/PDU beside sprinklers/pipes) must abstain, not guess
   mixed = "Route the busway, the PDU cables and the sprinkler pipes through the MEP plenum."
   assert harness.domain_hint(mixed) == ""
+
+
+def test_adapt_400_retries_without_unsupported_provider_params(monkeypatch):
+  """Personal dev-run models (openai/<id>, gemini/<id>) may reject these params with 400."""
+  class Err400(Exception):
+    status_code = 400
+
+  class Err500(Exception):
+    status_code = 500
+
+  monkeypatch.setattr(harness, "_REASONING_PARAM_OK", True)
+  monkeypatch.setattr(harness, "_MAX_TOKENS_KEY", "max_completion_tokens")
+  assert harness.adapt_400(Err400("Unsupported parameter: 'reasoning_effort' is not supported with this model.")) == "reasoning_effort"
+  assert harness._REASONING_PARAM_OK is False
+  assert harness.adapt_400(Err400("reasoning_effort: unknown field")) == ""
+  assert harness.adapt_400(Err400('Unknown name "max_completion_tokens"')) == "max_completion_tokens"
+  assert harness._MAX_TOKENS_KEY == "max_tokens"
+  # unrelated 400s and other statuses stay on the normal recover path
+  assert harness.adapt_400(Err400("context length exceeded")) == ""
+  assert harness.adapt_400(Err500("reasoning_effort")) == ""
