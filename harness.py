@@ -103,8 +103,9 @@ CONTEXT_TOKEN_LIMIT = int(os.environ.get("CONTEXT_TOKEN_LIMIT", "130000"))
 RESULT_CHARS = int(os.environ.get("RESULT_CHARS", "20000"))
 # A tool result cut by compaction keeps this many characters.
 CUT_KEEP = 1500
-# Seconds kept free at the end for the FINAL summary call.
-FINAL_RESERVE_SEC = 90
+# Seconds kept free at the end for the FINAL summary call. 14 of the 29 dev tasks
+# are graded partly on the closing summary (rubric), so the reserve is 120 s.
+FINAL_RESERVE_SEC = 120
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
 # How endpoints word a 400 saying the conversation no longer fits the context.
@@ -117,13 +118,21 @@ MAX_NUDGES = 2
 MAX_FIX_ROUNDS = int(os.environ.get("MAX_FIX_ROUNDS", "2"))
 DEFAULT_TOTAL_SEC = 6 * 3600
 
-# Phase ends as a share of the task's time budget.
-PLAN_END = 0.06
-WORK_END = 0.55
-CRITIC1_END = 0.68
-FIX1_END = 0.80
-CRITIC2_END = 0.88
-FIX2_END = 0.95
+# Phase ends as a share of the task's time budget. Every dev task gets the same
+# 360 min, but 12 of 29 tasks (all rubric) also drive 8-13 MCP app servers, so
+# their work phase shares time with the app calls; the critic round starts later
+# for them. The final fix round ends at 95% and the closing summary gets the rest.
+PHASE_SHARES = {
+    False: {"plan": 0.05, "work": 0.58, "critic1": 0.72, "fix1": 0.82,
+            "critic2": 0.89, "fix2": 0.95},
+    True: {"plan": 0.05, "work": 0.60, "critic1": 0.73, "fix1": 0.83,
+           "critic2": 0.89, "fix2": 0.95},
+}
+
+
+def phase_shares(has_mcp: bool) -> dict:
+  """Phase deadlines as shares of the task budget (MCP tasks get a longer work phase)."""
+  return dict(PHASE_SHARES[bool(has_mcp)])
 
 WRAP_UP = {
     "role": "user",
@@ -147,7 +156,10 @@ Read the whole instruction. Then reply with ONE JSON object and nothing else (no
 
 Rules: list EVERY deliverable the grader will read, at its exact path, including every sub-question or \
 attachment the task asks for. If the task names a deliverable folder, list the folder and the files it must hold. \
-If the task says a format may be chosen, pick one graders extract directly (docx, xlsx, md, csv, json, pdf)."""
+If the task says a format may be chosen, pick one graders extract directly (docx, xlsx, md, csv, json, pdf). \
+If the task asks for an archive (submission.zip), list the archive path and put the names of its required \
+member files in must_include. If the task names a file (e.g. 'named X.docx' or 'Save it as X'), use that \
+file name; a relative path under the working directory is fine."""
 
 WORKER_SYSTEM = """You are a licensed engineer (structural, civil, electrical or mechanical) working on a \
 task in a Linux container with no internet access. bash starts in {workdir}; your tools act inside the task \
@@ -165,7 +177,9 @@ NEC 2023 220.82, ASHRAE 90.1-2022). If the task's files give a value, use theirs
 every conversion (kN vs kip, Pa/psf/kPa, mm vs in, m3/h vs gpm, deg C vs F). State units on every number \
 you report. Check orders of magnitude with an independent bound.
 5. WRITE A COMPLETE DELIVERABLE EARLY. Create the first full version at the exact requested path and format \
-before you polish anything; then refine it. Do not leave placeholder or TODO text.
+before you polish anything; then refine it. Do not leave placeholder or TODO text. If the task asks for an \
+archive (`output/submission.zip`), build it with exactly the named member files at the exact names the task \
+gives and no extra members, then confirm with `zipfile.ZipFile(path).namelist()`.
 6. RE-OPEN AND VERIFY. Read every deliverable back (parse docx/xlsx/json/csv), confirm it is complete, \
 internally consistent (table vs text), and answers every asked item.
 7. KEEP THE TREE CLEAN. Put only deliverables where the grader reads them; keep scratch work in /tmp. \
@@ -182,7 +196,10 @@ the task asks for, and RECOMPUTE the key numbers yourself with Python from the s
 specifically for the failure modes agents usually have on engineering tasks: misreading a drawing callout or \
 general note; applying the wrong code clause or edition; a unit error or a missing conversion; an answer \
 missing for a sub-question; stopping early with a stub or placeholder; units omitted; sign or rounding errors; \
-a table that contradicts the narrative; a deliverable saved in the wrong place or wrong format.
+a table that contradicts the narrative; a deliverable saved in the wrong place or wrong format. For a rubric \
+or checks-judge task the instruction lists many separate asks (often 10-48): enumerate every one of them and \
+confirm each is answered in the deliverable or the closing summary. If a deliverable is an archive, open it and \
+check that every named member exists and is not empty; if it is a directory, check the named files are inside it.
 
 Reply with ONE JSON object and nothing else (no markdown fence):
 {{"verdict": "pass" or "revise",
@@ -586,7 +603,9 @@ class Ctx:
         + "). Their full catalog is large, so it is not shown here: call mcp_search with keywords "
         "to find a tool and its arguments, then mcp_call with a JSON object string as `arguments`. "
         "Use the app tools when the task says the work lives in those apps (email, documents, "
-        "spreadsheets, CAD); use bash for everything on disk."
+        "spreadsheets, CAD); use bash for everything on disk. When the task names a document file "
+        "(e.g. a memo .docx), create it with the matching app tool and also save a copy under "
+        "`output/` in the workspace so either grader location finds it."
     )
 
 
@@ -802,20 +821,68 @@ def _json_literal(value) -> str:
 
 GATE_TEMPLATE = r"""
 python3 - $1 <<'PY'
-import json, os, re, sys, zipfile, subprocess
-spec = json.loads(sys.argv[1])
+import collections, io, json, os, re, sys, zipfile, subprocess
+payload = json.loads(sys.argv[1])
+workdir = os.getcwd()
+if isinstance(payload, dict):
+    spec = payload.get('items') or []
+    required_names = payload.get('required_names') or []
+    workdir = payload.get('workdir') or workdir
+else:
+    spec = payload or []
+    required_names = []
 if spec and isinstance(spec[0], str):
     spec = [{'path': s, 'terms': []} for s in spec]
+
+# Folders a planner-given relative path is resolved inside first (inputs, not answers).
+SKIP_DIRS = {'templates', 'template', 'input', 'inputs', 'library', 'reference', 'references', 'project', 'projects', 'source', 'sources', 'fixtures', 'node_modules', '__pycache__', '.git'}
+TEXT_EXT = ('.txt', '.md', '.csv', '.json', '.py', '.xml', '.dxf', '.yml', '.yaml', '.eml', '.html')
+ZIP_TEXT_CAP = 2000000
+WALK_CAP = 20000
+
+
+def zip_text_of(zf, cap=ZIP_TEXT_CAP):
+    # Text of every member: inner docx/xlsx/pptx XML or plain-text files.
+    out, total = [], 0
+    for n in zf.namelist():
+        low = n.lower()
+        try:
+            data = zf.read(n)
+        except Exception:
+            continue
+        piece = ''
+        if low.endswith(('.docx', '.xlsx', '.pptx')):
+            try:
+                z2 = zipfile.ZipFile(io.BytesIO(data))
+                parts = [re.sub(r'<[^>]+>', ' ', z2.read(k).decode('utf-8', 'replace'))
+                         for k in z2.namelist()
+                         if k.endswith('.xml') and ('document' in k or 'sheet' in k or 'sharedStrings' in k or 'slide' in k)]
+                piece = ' '.join(parts)
+            except Exception:
+                piece = ''
+        elif low.endswith(TEXT_EXT):
+            piece = data[:cap].decode('utf-8', 'ignore')
+        piece = piece[:max(0, cap - total)]
+        out.append(piece)
+        total += len(piece)
+        if total >= cap:
+            break
+    return ' '.join(out)
 
 
 def file_text(path, ext):
     try:
+        if ext == '.zip':
+            return zip_text_of(zipfile.ZipFile(path))
         if ext in ('.docx', '.xlsx', '.pptx'):
             z = zipfile.ZipFile(path)
             parts = [re.sub(r'<[^>]+>', ' ', z.read(n).decode('utf-8', 'replace'))
                      for n in z.namelist()
                      if n.endswith('.xml') and ('document' in n or 'sheet' in n or 'sharedStrings' in n or 'slide' in n)]
             return ' '.join(parts)
+        if ext == '.fcstd':
+            z = zipfile.ZipFile(path)
+            return ' '.join(z.read(n).decode('utf-8', 'ignore') for n in z.namelist() if n.endswith('.xml'))[:ZIP_TEXT_CAP]
         with open(path, 'rb') as fh:
             return fh.read(2000000).decode('utf-8', 'ignore')
     except Exception:
@@ -838,28 +905,98 @@ def coverage(path, ext, terms):
     return len(words) - len(missing), len(words), missing
 
 
+def all_names(root, cap=40000):
+    # Every file basename under root (templates and lock files excluded).
+    got, seen = set(), 0
+    for r, ds, fs in os.walk(root):
+        for f in fs:
+            low = f.lower()
+            if '_template.' in low or low.startswith('~$'):
+                continue
+            got.add(f)
+        seen += len(fs)
+        if seen >= cap:
+            break
+    return got
+
+
+def resolve_rel(p):
+    # A relative or basename-only deliverable path: workdir, then workdir/output, then by basename.
+    cand = os.path.join(workdir, p)
+    if os.path.exists(cand):
+        return cand
+    base = os.path.basename(p.rstrip('/'))
+    if not base:
+        return None
+    pref = os.path.join(workdir, 'output', base)
+    if os.path.exists(pref):
+        return pref
+    for r, ds, fs in os.walk(workdir):
+        ds[:] = [d for d in ds if d.lower() not in SKIP_DIRS]
+        if base in fs:
+            return os.path.join(r, base)
+    for extra in ('/app/output', '/app/tools/.apps_data'):
+        cand2 = os.path.join(extra, base)
+        if os.path.exists(cand2):
+            return cand2
+    return None
+
+
 res = []
+found_names = set()
 for item in spec:
     p = item.get('path', '')
     terms = item.get('terms') or []
+    orig = p
     is_dir = p.endswith('/')
     p = p.rstrip('/') or '/'
+    if not os.path.isabs(p) and not os.path.exists(p):
+        alt = resolve_rel(orig)
+        if alt:
+            p = alt
+            is_dir = os.path.isdir(p)
     if not os.path.exists(p):
-        res.append(('MISSING', p, 'path does not exist')); continue
+        res.append(('MISSING', orig, 'path does not exist')); continue
     if os.path.islink(p):
         res.append(('SYMLINK', p, 'grader may refuse symlinks; write a regular file')); continue
-    if os.path.isdir(p):
-        files = [os.path.join(r, f) for r, _, fs in os.walk(p) for f in fs]
-        size = sum(os.path.getsize(f) for f in files if os.path.isfile(f))
-        res.append(('DIR', p, f'{len(files)} files, {size} bytes') if files else ('EMPTY_DIR', p, 'folder has no files'))
+    if is_dir or os.path.isdir(p):
+        n, size, exts = 0, 0, collections.Counter()
+        for r, ds, fs in os.walk(p):
+            for f in fs:
+                fp = os.path.join(r, f)
+                try:
+                    size += os.path.getsize(fp)
+                except OSError:
+                    pass
+                exts[os.path.splitext(f)[1].lower() or 'noext'] += 1
+                found_names.add(f)
+                n += 1
+            if n >= WALK_CAP:
+                break
+        if n:
+            top = ', '.join('%s=%d' % kv for kv in exts.most_common(6))
+            res.append(('DIR', p, '%d files, %d bytes, ext: %s' % (n, size, top)))
+        else:
+            res.append(('EMPTY_DIR', p, 'folder has no files'))
         continue
     size = os.path.getsize(p)
     if size == 0:
         res.append(('EMPTY', p, 'file has 0 bytes')); continue
     ext = os.path.splitext(p)[1].lower()
+    found_names.add(os.path.basename(p))
     note = ''
     try:
-        if ext in ('.json',):
+        if ext == '.zip':
+            z = zipfile.ZipFile(p)
+            bad = z.testzip()
+            names = z.namelist()
+            if bad is not None:
+                res.append(('UNPARSEABLE', p, '%d bytes, zip bad entry %s' % (size, bad))); continue
+            for m in names:
+                found_names.add(os.path.basename(m.rstrip('/')))
+            shown = ', '.join(names[:15]) + (' ...' if len(names) > 15 else '')
+            note = 'zip ok, %d members: %s' % (len(names), shown)
+        elif ext in ('.json',):
             json.load(open(p, encoding='utf-8'))
             note = 'valid JSON'
         elif ext in ('.yaml', '.yml'):
@@ -880,6 +1017,11 @@ for item in spec:
             note = f'zip ok, {len(z.namelist())} parts' if bad is None else f'zip bad entry {bad}'
             if bad is not None:
                 res.append(('UNPARSEABLE', p, note)); continue
+        elif ext == '.fcstd':
+            z = zipfile.ZipFile(p); bad = z.testzip()
+            note = f'fcstd zip ok, {len(z.namelist())} parts' if bad is None else f'fcstd zip bad entry {bad}'
+            if bad is not None:
+                res.append(('UNPARSEABLE', p, note)); continue
         elif ext == '.pdf':
             with open(p, 'rb') as fh: head = fh.read(5)
             if not head.startswith(b'%PDF'):
@@ -888,6 +1030,15 @@ for item in spec:
         elif ext == '.ifc':
             with open(p, 'rb') as fh: head = fh.read(64)
             note = head[:30].decode('utf-8', 'replace').strip()
+            if 'ISO-10303' not in head.decode('utf-8', 'replace') and not head.lstrip().startswith(b'ISO'):
+                note += ' | WARNING: no ISO-10303 header'
+        elif ext == '.dxf':
+            with open(p, 'rb') as fh: head = fh.read(4096)
+            low = head.lower()
+            if b'section' in low or low.startswith(b'autocad binary dxf'):
+                note = 'dxf header ok'
+            else:
+                res.append(('UNPARSEABLE', p, f'{size} bytes, no SECTION marker in a DXF')); continue
         else:
             with open(p, 'rb') as fh: head = fh.read(200)
             note = 'text' if all(b >= 9 for b in head) else 'binary'
@@ -903,6 +1054,16 @@ for item in spec:
         if missing:
             note += ' (missing: ' + '; '.join(missing[:4])[:300] + ')'
     res.append(('OK', p, f'{size} bytes, {note}'))
+
+if required_names:
+    found_names |= all_names(workdir)
+    for extra in ('/app/output', '/app/tools/.apps_data'):
+        if os.path.isdir(extra):
+            found_names |= all_names(extra)
+    for nm in required_names:
+        if nm in found_names or os.path.basename(nm) in found_names:
+            continue
+        res.append(('NAMED_MISSING', nm, 'named in the task instruction but not found in the deliverables or anywhere in the workspace'))
 for status, p, note in res:
     print(f'{status}\t{p}\t{note}')
 PY
@@ -925,7 +1086,10 @@ async def run_gate(ctx: Ctx, deliverables: list) -> str:
       continue
     terms = terms_by_path.get(path) or (terms_by_path.get(path.rstrip("/")) or [])
     spec.append({"path": path, "terms": terms})
-  payload = _json_literal(spec)
+  # File names the instruction pins down (submission.zip members, a named memo):
+  # the gate flags a deliverable that never received them.
+  names = extract_required_names(getattr(ctx.session, "instruction", "") or "")
+  payload = _json_literal({"items": spec, "required_names": names})
   # The shell-quoted JSON payload becomes the script's sys.argv[1] ($1).
   cmd = "set -u\n" + GATE_TEMPLATE.replace("$1", _sh_quote(payload))
   try:
@@ -945,6 +1109,109 @@ async def run_gate(ctx: Ctx, deliverables: list) -> str:
 
 def _sh_quote(s: str) -> str:
   return "'" + s.replace("'", "'\"'\"'") + "'"
+
+
+# ---------------------------------------------------------------------------
+# Domain hints and named deliverables (from the 29-task dev-set metadata)
+# ---------------------------------------------------------------------------
+# The dev set spans four disciplines (civil 9, electrical 9, mechanical 7,
+# structural 4). Each discipline reads its own files and trips on its own
+# traps; a short hint picked from the instruction focuses the planner, worker
+# and critic without putting any task text in the prompt.
+DOMAIN_HINTS = {
+    "structural": (
+        "DOMAIN HINT (structural): the governing criteria PDF fixes the code edition and method "
+        "(ASCE 7 wind/seismic, ACI, AISC); superseded revisions and studies of other buildings sit in "
+        "the same tree, so check the revision status before using a value; keep kip vs kN and ASD vs "
+        "LRFD explicit and report shears/forces as magnitudes when asked."
+    ),
+    "civil": (
+        "DOMAIN HINT (civil/site): geotechnical reports, survey and site criteria govern; check "
+        "psf/ksf/pcf, cubic yards vs metres, elevation datums and which revision is current; keep the "
+        "constraint register aligned with the design basis and the schedule."
+    ),
+    "electrical": (
+        "DOMAIN HINT (electrical): the project criteria and specs name the NEC edition and the owner "
+        "standard; apply temperature and ground ampacity corrections, voltage drop, parallel sets and "
+        "equipment-rating limits from the actual schedules; minimise the stated objective (e.g. "
+        "installed cost) and record every constraint you relied on."
+    ),
+    "mechanical": (
+        "DOMAIN HINT (mechanical): equipment schedules and simulation outputs (plain-text .ies/.idf/.sec "
+        "files) hold the inputs; watch gpm vs m3/h, ftH2O/psi/kPa, tons vs kW/ton and design vs as-tested "
+        "conditions; state the equipment revision and the acceptance criterion you compare against."
+    ),
+}
+# Weighted keyword scores per discipline (3 = distinctive, 1 = shared word). A
+# hint is given only when the top discipline clearly leads the runner-up; on
+# the 29 dev instructions this abstains on mixed tasks instead of guessing.
+_DOMAIN_KW = {
+    "structural": (
+        (3, re.compile(r"diaphragm|shear wall|roof deck|joist|girder|seismic|ASCE\s*7|ACI\s*318|AISC"
+                       r"|base shear|collector|chord\b|lateral|eccentric", re.I)),
+        (1, re.compile(r"drift|deck|moment frame", re.I)),
+    ),
+    "civil": (
+        (3, re.compile(r"grading|drainage|stormwater|spillway|compaction|shoring|excavat|settlement|footing"
+                       r"|foundation|aggregate pier|erosion|geotechnical|earthwork|land disturbance"
+                       r"|capacity response", re.I)),
+        (1, re.compile(r"survey|\bsite\b|permit", re.I)),
+    ),
+    "electrical": (
+        (3, re.compile(r"\bNEC\b|feeder|ampacity|voltage drop|transformer|switchgear|interconnection|backfeed"
+                       r"|energiz|busway|\bPDU\b|wire schedule|overcurrent|conduit|conductor|substation"
+                       r"|grounding|inverter|solar|photo-?voltaic|utility service", re.I)),
+        (1, re.compile(r"cable", re.I)),
+    ),
+    "mechanical": (
+        (3, re.compile(r"HVAC|chiller|cooling|ASHRAE|combustion|pump|pipe|duct|ventilat|heat rejection"
+                       r"|sprinkler|\bMEP\b|hydraulic|thermal|energy model|pressure drop|airflow|steam|fire", re.I)),
+        (1, re.compile(r"\bflow\b", re.I)),
+    ),
+}
+
+
+def domain_hint(instruction: str) -> str:
+  """Picks a short discipline hint for the instruction ('' when the discipline is not clear-cut)."""
+  text = instruction or ""
+  scores = {
+      d: sum(w * min(3, len(rx.findall(text))) for w, rx in parts)
+      for d, parts in _DOMAIN_KW.items()
+  }
+  ranked = sorted(scores.values(), reverse=True)
+  if ranked[0] < 3 or ranked[0] < 1.5 * ranked[1]:
+    return ""
+  best = max(scores, key=lambda d: scores[d])
+  return DOMAIN_HINTS.get(best, "")
+
+
+_NAME_TOKEN = (
+    r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,80}\.(?:docx|xlsx|pptx|pdf|dxf|ifc|zip|csv|json|md|py|txt|xml|html)"
+)
+_NAMED_RE = re.compile(
+    r"`(" + _NAME_TOKEN + r")`"
+    r"|\b(?:named|save(?: it)? as|as)\s+[`'\"]?(" + _NAME_TOKEN + r")[`'\"]?",
+    re.I,
+)
+
+
+def extract_required_names(instruction: str) -> list[str]:
+  """File names the instruction pins down (`x.xlsx`, 'named X.docx', 'Save it as X.docx').
+
+  The 12 checks tasks list their submission.zip members this way and the rubric
+  tasks name their memo document in one sentence. The gate uses the list to
+  flag a deliverable that never received a named file.
+  """
+  names: list[str] = []
+  for m in _NAMED_RE.finditer(instruction or ""):
+    name = (m.group(1) or m.group(2) or "").strip().strip("`'\"")
+    if not name or "/" in name or "\\" in name:
+      continue
+    if name.lower() in ("task.md", "readme.md", "readme.txt"):
+      continue
+    if name not in names:
+      names.append(name)
+  return names
 
 
 # ---------------------------------------------------------------------------
@@ -1020,12 +1287,14 @@ async def _phases(ctx: Ctx, deadline_all: float) -> None:
     recon = f"(recon failed: {exc})"
 
   mcp_note = ctx.mcp_note()
-  await session.log(f"phase: recon ({len(recon)} chars)")
+  shares = phase_shares(ctx.hub is not None and ctx.hub.ready)
+  hint_note = ("\n\n" + domain_hint(instruction)).rstrip()
+  await session.log(f"phase: recon ({len(recon)} chars){' | domain hint' if hint_note else ''}")
 
   # ---- 2. PLAN (read-only) ------------------------------------------------
-  plan_deadline = min(ctx.at(PLAN_END), deadline_all)
+  plan_deadline = min(ctx.at(shares["plan"]), deadline_all)
   plan_messages = [
-      {"role": "system", "content": PLANNER_SYSTEM.format(workdir=workdir) + mcp_note},
+      {"role": "system", "content": PLANNER_SYSTEM.format(workdir=workdir) + mcp_note + hint_note},
       {"role": "user", "content": f"TASK INSTRUCTION:\n{instruction}\n\nRECON SWEEP OF {workdir}:\n{recon}\n\nReturn the JSON contract only."},
   ]
   await session.log("phase: plan")
@@ -1050,10 +1319,10 @@ async def _phases(ctx: Ctx, deadline_all: float) -> None:
   contract_brief = _contract_brief(ctx, paths)
 
   # ---- 3. WORK ------------------------------------------------------------
-  work_deadline = min(ctx.at(WORK_END), deadline_all)
+  work_deadline = min(ctx.at(shares["work"]), deadline_all)
   await session.log("phase: work")
   work_messages = [
-      {"role": "system", "content": WORKER_SYSTEM.format(workdir=workdir) + mcp_note},
+      {"role": "system", "content": WORKER_SYSTEM.format(workdir=workdir) + mcp_note + hint_note},
       {"role": "user", "content": f"TASK INSTRUCTION:\n{instruction}\n\nDELIVERABLE CONTRACT (from the planner; verify it against the task files and correct it where it is wrong):\n{contract_text}\n\n{contract_brief}\n\nRECON SWEEP:\n{recon}\n\nBegin. Write a complete first deliverable early, then refine."},
   ]
   await agent(ctx, "", work_messages, ctx.tools, work_deadline, "work", final=False)
@@ -1062,8 +1331,8 @@ async def _phases(ctx: Ctx, deadline_all: float) -> None:
   gate_report = await run_gate(ctx, paths)
   await session.log(gate_report[:2000])
 
-  critic_deadlines = [ctx.at(CRITIC1_END), ctx.at(CRITIC2_END), deadline_all]
-  fix_deadlines = [ctx.at(FIX1_END), ctx.at(FIX2_END), deadline_all]
+  critic_deadlines = [ctx.at(shares["critic1"]), ctx.at(shares["critic2"]), deadline_all]
+  fix_deadlines = [ctx.at(shares["fix1"]), ctx.at(shares["fix2"]), deadline_all]
   for round_no in range(MAX_FIX_ROUNDS):
     if not ctx.budget.has_room() or time.monotonic() >= deadline_all - 30:
       break
@@ -1071,7 +1340,7 @@ async def _phases(ctx: Ctx, deadline_all: float) -> None:
     fix_deadline = min(fix_deadlines[min(round_no, len(fix_deadlines) - 1)], deadline_all)
     await session.log(f"phase: critic{round_no + 1}")
     critic_messages = [
-        {"role": "system", "content": CRITIC_SYSTEM.format(workdir=workdir) + mcp_note},
+        {"role": "system", "content": CRITIC_SYSTEM.format(workdir=workdir) + mcp_note + hint_note},
         {"role": "user", "content": f"TASK INSTRUCTION:\n{instruction}\n\nDELIVERABLE CONTRACT:\n{contract_text}\n\nARTIFACT GATE REPORT:\n{gate_report}\n\nENGINEER'S LAST SUMMARY:\n{ctx.summary[:3000]}\n\nNow verify the deliverables on disk and reply with the JSON verdict only."},
     ]
     verdict_text = await agent(ctx, "", critic_messages, READ_ONLY_TOOLS, critic_deadline, f"critic{round_no + 1}", final=False)

@@ -6,3 +6,5 @@ __pycache__/
 runs/
 scratch/
 *.log
+# Private analysis of the gated dev-set metadata: never commit or push.
+private_analysis/

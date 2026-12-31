@@ -55,6 +55,20 @@ tool call from its results) above ~130k estimated tokens. The MCP tool catalog o
 `mcp_call` runs one by name. Prompt caching marks are applied for Claude models; the harness is model-agnostic
 (OpenAI Chat Completions for all 14 sponsored models, per-family reasoning effort default).
 
+### The dev set this harness was built against (public metadata)
+
+The organiser's public kit (`eval/dev_set.yaml`) and docs describe the 29 public dev tasks as: **civil 9,
+electrical 9, mechanical 7, structural 4**; graded by programmatic `checks` (12), an expert `rubric` judged by
+an LLM (14), or both (3); **14 tasks also grade the closing `final_message`**; and **12 rubric tasks run in a
+world environment that serves project applications (email, documents, spreadsheets, CAD) over MCP**. The
+deliverable shapes are few but strict. Twelve `checks` tasks ask for one archive, `output/submission.zip`,
+holding a small set of named members (workbooks with a fixed sheet-and-column schema, DXF plans, calculation
+PDFs, registers); two rubric tasks name a single Word memo; the MCP tasks leave documents and mail inside the
+apps. Every task gets the same 6-hour limit and 2–4 CPUs / 4–12 GB RAM. Each shape drove one harness decision:
+the gate opens archives and looks for the named members, caps its walk over directory deliverables (the world
+folders hold thousands of files), the MCP catalog is offloaded, and the final reserve is 120 s because half the
+dev set grades the closing summary.
+
 ---
 
 ## 2. Insight and failure analysis (criterion 1, 25 pts)

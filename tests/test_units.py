@@ -118,3 +118,86 @@ def test_gate_script_contract_coverage(tmp_path):
   cmd = "set -u\n" + harness.GATE_TEMPLATE.replace("$1", harness._sh_quote(json.dumps(spec)))
   out = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True).stdout
   assert out.startswith("MISSING\t"), out
+
+
+def _gate(payload: dict, cwd) -> str:
+  import json
+  import subprocess
+  cmd = "set -u\n" + harness.GATE_TEMPLATE.replace("$1", harness._sh_quote(json.dumps(payload)))
+  return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, cwd=str(cwd)).stdout
+
+
+def _mini_docx(path, text: str) -> None:
+  import zipfile
+  with zipfile.ZipFile(path, "w") as z:
+    z.writestr("word/document.xml", f"<w:document><w:body><w:t>{text}</w:t></w:body></w:document>")
+
+
+def test_gate_zip_members_coverage_and_named_files(tmp_path):
+  """The 12 checks tasks submit output/submission.zip holding named members."""
+  import zipfile
+  work = tmp_path / "work"
+  (work / "output").mkdir(parents=True)
+  docx = tmp_path / "memo.docx"
+  _mini_docx(docx, "concrete mix design 4000 psi per ACI 318-19")
+  with zipfile.ZipFile(work / "output" / "submission.zip", "w") as z:
+    z.write(docx, "memo.docx")
+    z.writestr("data.csv", "a,b\n1,2\n")
+
+  # relative path resolves from the workspace; coverage reads inside the archive
+  payload = {
+      "items": [{"path": "output/submission.zip", "terms": ["concrete mix design"]}],
+      "required_names": ["memo.docx", "data.csv"],
+      "workdir": str(work),
+  }
+  out = _gate(payload, work)
+  assert out.startswith("OK\t"), out
+  assert "zip ok, 2 members" in out and "contract coverage 1/1" in out
+  assert "NAMED_MISSING" not in out, out
+
+  # a named member that never made it into the zip is flagged
+  payload["required_names"] = ["memo.docx", "missing.xlsx"]
+  out = _gate(payload, work)
+  assert "NAMED_MISSING\tmissing.xlsx" in out, out
+
+  # a corrupt archive is UNPARSEABLE, not silently passed
+  (work / "output" / "bad.zip").write_bytes(b"not a zip")
+  out = _gate({"items": [{"path": "output/bad.zip", "terms": []}], "required_names": [],
+               "workdir": str(work)}, work)
+  assert out.startswith("UNPARSEABLE\t"), out
+
+  # directory deliverables report a capped summary
+  out = _gate({"items": [{"path": "output/", "terms": []}], "required_names": [],
+               "workdir": str(work)}, work)
+  assert out.startswith("DIR\t")
+  assert "2 files" in out and "ext:" in out
+
+
+def test_extract_required_names():
+  instr = (
+      "Write `output/submission.zip` containing exactly `deck_schedule.xlsx`, `deck_plan.dxf`; "
+      "read `task.md` first. Return your work as a single Word document named Example_Memo.docx. "
+      "Save it as Sample_Memo.docx."
+  )
+  names = harness.extract_required_names(instr)
+  # paths (`output/submission.zip`) are deliverable paths, not named members: skipped
+  assert names == ["deck_schedule.xlsx", "deck_plan.dxf",
+                   "Example_Memo.docx", "Sample_Memo.docx"]
+  assert harness.extract_required_names("no file names here") == []
+
+
+def test_phase_shares_and_domain_hint():
+  base, mcp = harness.phase_shares(False), harness.phase_shares(True)
+  for shares in (base, mcp):
+    seq = [shares["plan"], shares["work"], shares["critic1"], shares["fix1"],
+           shares["critic2"], shares["fix2"]]
+    assert seq == sorted(seq) and 0 < seq[0] and seq[-1] < 1
+  assert mcp["work"] > base["work"]  # app-tool tasks get a longer work phase
+
+  hint = harness.domain_hint("Design the roof deck diaphragm shear and the shear wall loads for ASCE 7 wind.")
+  assert hint.startswith("DOMAIN HINT (structural)"), hint
+  assert harness.domain_hint("") == ""
+  assert harness.domain_hint("Say hello and list the files.") == ""
+  # mixed signal (busway/PDU beside sprinklers/pipes) must abstain, not guess
+  mixed = "Route the busway, the PDU cables and the sprinkler pipes through the MEP plenum."
+  assert harness.domain_hint(mixed) == ""
